@@ -325,6 +325,7 @@ func (s *SettingService) LoadForwardedClientIPSettings(ctx context.Context) erro
 		SettingKeyAPIKeyACLTrustForwardedIP,
 		SettingKeyForwardedClientIPHeaders,
 		settingKeyForwardedClientIPModeV2,
+		settingKeyForwardedClientIPModeV3,
 	})
 	if err != nil {
 		s.cfg.SetForwardedClientIPSettings(false, nil)
@@ -360,11 +361,16 @@ func (s *SettingService) LoadForwardedClientIPSettings(ctx context.Context) erro
 	}
 	if values[settingKeyForwardedClientIPModeV2] != "true" {
 		updates[settingKeyForwardedClientIPModeV2] = "true"
-		// Before this migration, new installations persisted false by default.
-		// Restore compatibility only when no trusted-proxy policy was configured.
-		if headersErr == nil && hasStoredValue && !enabled && !s.cfg.Server.TrustedProxiesConfigured {
-			enabled = true
-			updates[SettingKeyAPIKeyACLTrustForwardedIP] = "true"
+	}
+	// v3: private reverse proxies are trusted by default now (server/http.go), so
+	// Docker/nginx setups no longer need raw forwarded headers to see client IPs.
+	// A stored "true" lets any client choose its own IP, so turn it off once;
+	// admins behind a CDN can turn it back on or configure server.trusted_proxies.
+	if values[settingKeyForwardedClientIPModeV3] != "true" {
+		updates[settingKeyForwardedClientIPModeV3] = "true"
+		if hasStoredValue && storedValue == "true" {
+			enabled = false
+			updates[SettingKeyAPIKeyACLTrustForwardedIP] = "false"
 		}
 	}
 	if len(updates) > 0 {

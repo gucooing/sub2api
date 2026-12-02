@@ -101,13 +101,24 @@ func configureTrustedProxies(r *gin.Engine, cfg config.ServerConfig) {
 			log.Printf("Warning: server.trusted_proxies is explicitly empty; forwarded client IP trust is disabled")
 		}
 	} else {
-		if err := r.SetTrustedProxies(nil); err != nil {
-			log.Printf("Failed to disable trusted proxies: %v", err)
+		// Not configured: trust loopback and private-network peers (a reverse proxy on
+		// the same host or Docker network). Gin then walks X-Forwarded-For from the
+		// right and stops at the first untrusted address, so values a client puts in
+		// the header itself are ignored. Requests arriving straight from a public
+		// address never have their forwarding headers honoured.
+		if err := r.SetTrustedProxies(defaultTrustedProxies); err != nil {
+			log.Printf("Failed to set default trusted proxies: %v", err)
+			_ = r.SetTrustedProxies(nil)
 		}
 		if cfg.Mode == "release" {
-			log.Printf("Warning: server.trusted_proxies is not configured; disabling the forwarded-IP compatibility switch will use direct peer addresses only")
+			log.Printf("server.trusted_proxies is not configured; trusting loopback and private-network proxies %v", defaultTrustedProxies)
 		}
 	}
+}
+
+// defaultTrustedProxies are trusted when server.trusted_proxies is not set.
+var defaultTrustedProxies = []string{
+	"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7",
 }
 
 // ProvideHTTPServer 提供 HTTP 服务器

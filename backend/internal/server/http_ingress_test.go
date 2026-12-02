@@ -58,10 +58,22 @@ func TestProvideHTTPServerEnablesBoundedH2C(t *testing.T) {
 func TestConfigureTrustedProxies(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
-		name string
-		cfg  config.ServerConfig
-		want string
+		name   string
+		cfg    config.ServerConfig
+		remote string
+		xff    string
+		want   string
 	}{
+		{
+			name:   "unset config trusts a private reverse proxy",
+			remote: "172.19.0.2:12345",
+			xff:    "198.18.77.71, 1.2.3.4",
+			want:   "1.2.3.4",
+		},
+		{
+			name: "unset config ignores headers from a public peer",
+			want: "9.9.9.9",
+		},
 		{
 			name: "configured proxy resolves forwarded client",
 			cfg: config.ServerConfig{
@@ -96,7 +108,14 @@ func TestConfigureTrustedProxies(t *testing.T) {
 			w := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/t", nil)
 			req.RemoteAddr = "9.9.9.9:12345"
-			req.Header.Set("X-Forwarded-For", "1.2.3.4")
+			if tc.remote != "" {
+				req.RemoteAddr = tc.remote
+			}
+			xff := "1.2.3.4"
+			if tc.xff != "" {
+				xff = tc.xff
+			}
+			req.Header.Set("X-Forwarded-For", xff)
 			r.ServeHTTP(w, req)
 
 			require.Equal(t, http.StatusOK, w.Code)

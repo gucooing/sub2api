@@ -696,11 +696,28 @@ func TestSettingService_LoadForwardedClientIPSettingsMigration(t *testing.T) {
 			wantMigrationMarkerSet: true,
 		},
 		{
-			name:                   "legacy false without proxy config migrates to compatibility",
+			name:                   "legacy false without proxy config stays off",
 			values:                 map[string]string{SettingKeyAPIKeyACLTrustForwardedIP: "false"},
-			wantEnabled:            true,
-			wantForwardedIPUpdate:  "true",
+			wantEnabled:            false,
 			wantMigrationMarkerSet: true,
+		},
+		{
+			name: "stored true is turned off once by the v3 migration",
+			values: map[string]string{
+				SettingKeyAPIKeyACLTrustForwardedIP: "true",
+				settingKeyForwardedClientIPModeV2:   "true",
+			},
+			wantEnabled:           false,
+			wantForwardedIPUpdate: "false",
+		},
+		{
+			name: "true chosen after the v3 migration is kept",
+			values: map[string]string{
+				SettingKeyAPIKeyACLTrustForwardedIP: "true",
+				settingKeyForwardedClientIPModeV2:   "true",
+				settingKeyForwardedClientIPModeV3:   "true",
+			},
+			wantEnabled: true,
 		},
 		{
 			name:                   "legacy false with explicit proxy config stays secure",
@@ -744,6 +761,7 @@ func TestSettingService_LoadForwardedClientIPSettingsLoadsHeaders(t *testing.T) 
 		SettingKeyAPIKeyACLTrustForwardedIP: "true",
 		SettingKeyForwardedClientIPHeaders:  `[" x-cdn-ip ","true-client-ip"]`,
 		settingKeyForwardedClientIPModeV2:   "true",
+		settingKeyForwardedClientIPModeV3:   "true",
 	}}
 	cfg := &config.Config{}
 	svc := NewSettingService(repo, cfg)
@@ -770,7 +788,8 @@ func TestSettingService_LoadForwardedClientIPSettingsMalformedHeadersDisablesCus
 	require.False(t, runtimeSettings.TrustForwardedIP)
 	require.Empty(t, runtimeSettings.Headers)
 	require.Equal(t, "true", repo.updates[settingKeyForwardedClientIPModeV2])
-	require.NotContains(t, repo.updates, SettingKeyAPIKeyACLTrustForwardedIP)
+	// The v3 migration also persists the stored "true" as off.
+	require.Equal(t, "false", repo.updates[SettingKeyAPIKeyACLTrustForwardedIP])
 }
 
 func TestSettingService_LoadForwardedClientIPSettingsBackfillsConfigHeaders(t *testing.T) {
@@ -808,7 +827,7 @@ func TestSettingService_LoadForwardedClientIPSettingsWriteFailureUsesComputedMod
 		trustedProxiesSet bool
 		wantEnabled       bool
 	}{
-		{name: "compatibility migration remains effective", wantEnabled: true},
+		{name: "stored false stays off without proxy policy", wantEnabled: false},
 		{name: "explicit proxy policy remains secure", trustedProxiesSet: true, wantEnabled: false},
 	}
 

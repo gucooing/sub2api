@@ -35,6 +35,9 @@ func ValidateHTTPURL(raw string, allowInsecureHTTP bool, opts ValidationOptions)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return "", fmt.Errorf("invalid url: %s", trimmed)
 	}
+	if err := rejectFragment(trimmed); err != nil {
+		return "", err
+	}
 
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "https" && (!allowInsecureHTTP || scheme != "http") {
@@ -69,6 +72,18 @@ func ValidateHTTPURL(raw string, allowInsecureHTTP bool, opts ValidationOptions)
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
+// rejectFragment refuses URLs with a "#". These validators guard base URLs that
+// callers extend by string concatenation (base + "/v1/models"); a trailing "#"
+// turns the appended path into a fragment, so the request goes to whatever path
+// the base URL names instead of the intended endpoint.
+// The raw string is checked because url.Parse drops an empty trailing "#".
+func rejectFragment(raw string) error {
+	if strings.Contains(raw, "#") {
+		return errors.New("invalid url: fragment (#) is not allowed")
+	}
+	return nil
+}
+
 func ValidateURLFormat(raw string, allowInsecureHTTP bool) (string, error) {
 	// 最小格式校验：仅保证 URL 可解析且 scheme 合规，不做白名单/私网/SSRF 校验
 	trimmed := strings.TrimSpace(raw)
@@ -79,6 +94,9 @@ func ValidateURLFormat(raw string, allowInsecureHTTP bool) (string, error) {
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return "", fmt.Errorf("invalid url: %s", trimmed)
+	}
+	if err := rejectFragment(trimmed); err != nil {
+		return "", err
 	}
 
 	scheme := strings.ToLower(parsed.Scheme)

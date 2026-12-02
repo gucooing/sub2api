@@ -334,9 +334,14 @@ func (s *TotpService) VerifyCode(ctx context.Context, userID int64, code string)
 		"user_id", userID,
 		"code_len", len(code))
 
-	// Check rate limiting
-	attempts, err := s.cache.GetVerifyAttempts(ctx, userID)
-	if err == nil && attempts >= maxTotpAttempts {
+	// Count this attempt before checking the code. The counter is incremented
+	// atomically, so parallel guesses cannot all slip past a read-then-increment
+	// check. Fail closed when the counter is unavailable.
+	attempts, err := s.cache.IncrementVerifyAttempts(ctx, userID)
+	if err != nil {
+		return infraerrors.InternalServer("TOTP_VERIFY_ERROR", "failed to verify totp code")
+	}
+	if attempts > maxTotpAttempts {
 		return ErrTotpTooManyAttempts
 	}
 
@@ -389,8 +394,7 @@ func (s *TotpService) VerifyCode(ctx context.Context, userID int64, code string)
 		"server_time", time.Now().UTC().Format(time.RFC3339))
 
 	if !valid {
-		// Increment failed attempts
-		_, _ = s.cache.IncrementVerifyAttempts(ctx, userID)
+		// The attempt was already counted above.
 		return ErrTotpInvalidCode
 	}
 

@@ -708,7 +708,7 @@ type openAIRotationClientStub struct {
 	rotationCalls int
 }
 
-func (c *openAIRotationClientStub) RefreshTokenWithClientID(context.Context, string, string, string) (*openai.TokenResponse, error) {
+func (c *openAIRotationClientStub) RefreshTokenWithClientID(context.Context, string, string, string, ...openai.OAuthEndpoints) (*openai.TokenResponse, error) {
 	c.rotationCalls++
 	return &openai.TokenResponse{
 		AccessToken: "rotated-access", RefreshToken: "rotated-refresh", ExpiresIn: 3600,
