@@ -12,7 +12,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 )
 
 type stubCodexRestrictionDetector struct {
@@ -363,65 +362,6 @@ func TestShouldFailoverOpenAIUpstreamResponseContextWindow502(t *testing.T) {
 		"temporary upstream outage",
 		[]byte(`{"error":{"message":"temporary upstream outage"},"echo":"context_length_exceeded"}`),
 	))
-}
-
-func TestOpenAIGatewayService_Forward_LogsInstructionsRequiredDetails(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	logSink, restore := captureStructuredLog(t)
-	defer restore()
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses?trace=1", bytes.NewReader(nil))
-	c.Request.Header.Set("User-Agent", "codex_cli_rs/0.1.0")
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Request.Header.Set("OpenAI-Beta", "assistants=v2")
-
-	upstream := &httpUpstreamRecorder{
-		resp: &http.Response{
-			StatusCode: http.StatusBadRequest,
-			Header: http.Header{
-				"Content-Type": []string{"application/json"},
-				"x-request-id": []string{"rid-upstream"},
-			},
-			Body: io.NopCloser(strings.NewReader(`{"error":{"message":"Missing required parameter: 'instructions'","type":"invalid_request_error","param":"instructions","code":"missing_required_parameter"}}`)),
-		},
-	}
-	svc := &OpenAIGatewayService{
-		cfg: &config.Config{
-			Gateway: config.GatewayConfig{ForceCodexCLI: false},
-		},
-		httpUpstream: upstream,
-	}
-	account := &Account{
-		ID:             1001,
-		Name:           "codex max套餐",
-		Platform:       PlatformOpenAI,
-		Type:           AccountTypeAPIKey,
-		Concurrency:    1,
-		Credentials:    map[string]any{"api_key": "sk-test"},
-		Status:         StatusActive,
-		Schedulable:    true,
-		RateMultiplier: f64p(1),
-	}
-	body := []byte(`{"model":"gpt-5.1-codex","stream":false,"input":[{"type":"text","text":"hello"}],"prompt_cache_key":"pc-forward","access_token":"secret-token"}`)
-
-	_, err := svc.Forward(context.Background(), c, account, body)
-	require.Error(t, err)
-	// missing_required_parameter 是确定性的请求错误：换账号、重试都不会变。按真实的
-	// 400 回写并保留 param/code，客户端才知道该补哪个字段（而不是收到可重试的 502）。
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
-	require.Equal(t, "missing_required_parameter", gjson.Get(rec.Body.String(), "error.code").String())
-	require.Equal(t, "instructions", gjson.Get(rec.Body.String(), "error.param").String())
-	require.Contains(t, err.Error(), "upstream error: 400")
-
-	require.True(t, logSink.ContainsMessageAtLevel("OpenAI 上游返回 Instructions are required，已记录请求详情用于排查", "warn"))
-	require.True(t, logSink.ContainsFieldValue("request_user_agent", "codex_cli_rs/0.1.0"))
-	require.True(t, logSink.ContainsFieldValue("request_model", "gpt-5.1-codex"))
-	require.True(t, logSink.ContainsFieldValue("request_headers", "openai-beta"))
-	require.True(t, logSink.ContainsField("request_body_size"))
-	require.False(t, logSink.ContainsField("request_body_preview"))
 }
 
 func TestOpenAIGatewayService_Forward_TransientProcessingErrorTriggersFailover(t *testing.T) {

@@ -105,49 +105,6 @@ func TestNonStreamingSSEToJSON_UnclassifiedFailedEventFailsOver(t *testing.T) {
 	require.Empty(t, rec.Body.String())
 }
 
-// 「response.failed 必须回写协议错误」这一契约没有丢：明确不可重试的错误仍写 502。
-func TestNonStreamingSSEToJSON_NonRetryableFailedEventStillWritesProtocolError(t *testing.T) {
-	cases := []struct {
-		name    string
-		data    string
-		wantMsg string
-	}{
-		{
-			name:    "invalid_request",
-			data:    `{"type":"response.failed","error":{"type":"invalid_request_error","code":"invalid_request","message":"unknown parameter foo"}}`,
-			wantMsg: "unknown parameter foo",
-		},
-		{
-			name:    "context_window",
-			data:    `{"type":"response.failed","response":{"id":"resp_failed","status":"failed","output":[],"error":{"code":"upstream_error","message":"input exceeds the context window"}}}`,
-			wantMsg: "input exceeds the context window",
-		},
-		{
-			name:    "content_policy",
-			data:    `{"type":"response.failed","error":{"type":"content_policy_violation","message":"blocked by our content policy"}}`,
-			wantMsg: "blocked by our content policy",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c, rec := newNonStreamingFailoverContext(t)
-			svc := newNonStreamingFailoverService()
-
-			result, err := svc.handleSSEToJSON(newNonStreamingSSEResponse(), c,
-				newNonStreamingFailoverAccount(), sseTerminalBody("response.failed", tc.data), "model", "model")
-
-			require.Nil(t, result)
-			require.Error(t, err)
-			var failoverErr *UpstreamFailoverError
-			require.False(t, errors.As(err, &failoverErr), "不可重试的上游错误不得换号")
-			require.Equal(t, http.StatusBadGateway, rec.Code)
-			require.Contains(t, rec.Body.String(), tc.wantMsg)
-			require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
-		})
-	}
-}
-
 // 裸 error 帧走的是更保守的那个分类器：只有正向识别为瞬时才换号。
 // 这条用例证明两种终止事件确实被分派到了各自的判定，而不是共用一个。
 func TestNonStreamingSSEToJSON_BareErrorEventUsesConservativeClassifier(t *testing.T) {

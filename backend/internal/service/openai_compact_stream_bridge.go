@@ -97,7 +97,7 @@ func writeOpenAICompactSSEBridge(c *gin.Context, statusCode int, finalResponse [
 func writeOpenAICompactSSEFailure(c *gin.Context, statusCode int, errorBody []byte) {
 	message := ""
 	if len(errorBody) > 0 {
-		message = sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(errorBody)))
+		message = upstreamClientErrorMessage(statusCode)
 	}
 	if message == "" {
 		message = "Upstream compact request failed with HTTP " + strconv.Itoa(statusCode)

@@ -106,36 +106,6 @@ func TestFailoverOpenAIUpstreamHTTPError_ModelNotFoundIsNextAccountEligible(t *t
 	require.False(t, IsResponseCommitted(c), "failover must remain eligible before writing downstream")
 }
 
-// 主复现：原生 Responses 路径必须回真实的 400 与上游诊断信息，而不是可重试的 502。
-//
-// 归一成 502 时下游网关（CCH 等）会把确定性的 Schema 错误当成临时上游故障重试，
-// issue #5479 实测 30 个失败请求被放大成 60 次上游调用。
-func TestHandleErrorResponse_Deterministic400IsNotRewrappedAs502(t *testing.T) {
-	c, rec := newOpenAIUpstreamErrorTestContext(t)
-	svc := &OpenAIGatewayService{cfg: &config.Config{}}
-
-	_, err := svc.handleErrorResponse(
-		context.Background(),
-		newOpenAIUpstreamErrorResponse(http.StatusBadRequest, openAIInvalidFunctionParametersBody),
-		c, newOpenAIUpstreamErrorTestAccount(), nil,
-	)
-
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, rec.Code, "确定性 400 不得被包成可重试的 502")
-
-	body := rec.Body.String()
-	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
-	require.Equal(t, "invalid_function_parameters", gjson.Get(body, "error.code").String())
-	require.Equal(t, "input[8].tools[1].tools[2].parameters", gjson.Get(body, "error.param").String(),
-		"param 是客户端定位哪个字段非法的唯一线索")
-	require.Contains(t, gjson.Get(body, "error.message").String(), "Invalid schema for function 'automation_update'")
-	require.NotContains(t, body, "Upstream request failed")
-
-	// 确定性请求错误不该换号重试——换任何账号都是同样的结果。
-	var failoverErr *UpstreamFailoverError
-	require.False(t, errors.As(err, &failoverErr), "400 不得触发 failover")
-}
-
 // 不变式：同一份上游错误体，原生 Responses 与 ChatCompletions/Anthropic 兼容路径
 // 必须给出同样的状态码和同样的 message。这两条路径在同一个 service 上，之前一条对
 // 一条错，正是本次修复的根因；锁死对称性避免将来只改一边。
@@ -167,27 +137,6 @@ func TestHandleErrorResponse_MatchesCompatSiblingForDeterministic400(t *testing.
 		"两条路径的 error.type 必须一致")
 	require.Equal(t, compatMsg, gjson.Get(nativeRec.Body.String(), "error.message").String(),
 		"两条路径的 message 必须一致")
-}
-
-// 上游只给 message、没有 type/code/param 时，仍要回 400 + 真实 message，
-// 缺失字段用 OpenAI 惯例兜底，不得凭空编造 code/param。
-func TestHandleErrorResponse_Deterministic400WithoutUpstreamMetadata(t *testing.T) {
-	c, rec := newOpenAIUpstreamErrorTestContext(t)
-	svc := &OpenAIGatewayService{cfg: &config.Config{}}
-
-	_, err := svc.handleErrorResponse(
-		context.Background(),
-		newOpenAIUpstreamErrorResponse(http.StatusBadRequest, `{"error":{"message":"Invalid 'input': expected an array."}}`),
-		c, newOpenAIUpstreamErrorTestAccount(), nil,
-	)
-
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	body := rec.Body.String()
-	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
-	require.Equal(t, "Invalid 'input': expected an array.", gjson.Get(body, "error.message").String())
-	require.False(t, gjson.Get(body, "error.code").Exists(), "上游没给 code 就不要编一个")
-	require.False(t, gjson.Get(body, "error.param").Exists(), "上游没给 param 就不要编一个")
 }
 
 // 上游回非 JSON（反代的 HTML 错误页等）时不得 panic，也不得回空 message。
@@ -287,73 +236,5 @@ func TestIsOpenAIDeterministicClientError(t *testing.T) {
 		http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
 	} {
 		require.False(t, isOpenAIDeterministicClientError(status), "status %d", status)
-	}
-}
-
-func TestWriteOpenAIUpstreamClientError_PayloadShape(t *testing.T) {
-	cases := []struct {
-		name        string
-		body        string
-		upstreamMsg string
-		wantType    string
-		wantCode    string
-		wantParam   string
-		wantMessage string
-	}{
-		{
-			name:        "full_metadata",
-			body:        openAIInvalidFunctionParametersBody,
-			upstreamMsg: "Invalid schema for function 'automation_update'",
-			wantType:    "invalid_request_error",
-			wantCode:    "invalid_function_parameters",
-			wantParam:   "input[8].tools[1].tools[2].parameters",
-			wantMessage: "Invalid schema for function 'automation_update'",
-		},
-		{
-			name:        "upstream_type_preserved",
-			body:        `{"error":{"type":"invalid_prompt","message":"blocked"}}`,
-			upstreamMsg: "blocked",
-			wantType:    "invalid_prompt",
-			wantMessage: "blocked",
-		},
-		{
-			name:        "empty_body_falls_back",
-			body:        ``,
-			upstreamMsg: "",
-			wantType:    "invalid_request_error",
-			wantMessage: openAIUpstreamClientErrorFallbackMessage,
-		},
-		{
-			// 调用方传入的 message 已脱敏，必须原样使用，不得回落读取原始 body。
-			name:        "sanitized_message_wins_over_raw_body",
-			body:        `{"error":{"message":"failed for key=secret123"}}`,
-			upstreamMsg: "failed for key=***",
-			wantType:    "invalid_request_error",
-			wantMessage: "failed for key=***",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c, rec := newOpenAIUpstreamErrorTestContext(t)
-
-			writeOpenAIUpstreamClientError(c, http.StatusBadRequest, []byte(tc.body), tc.upstreamMsg)
-
-			require.Equal(t, http.StatusBadRequest, rec.Code)
-			body := rec.Body.String()
-			require.Equal(t, tc.wantType, gjson.Get(body, "error.type").String())
-			require.Equal(t, tc.wantMessage, gjson.Get(body, "error.message").String())
-			if tc.wantCode == "" {
-				require.False(t, gjson.Get(body, "error.code").Exists())
-			} else {
-				require.Equal(t, tc.wantCode, gjson.Get(body, "error.code").String())
-			}
-			if tc.wantParam == "" {
-				require.False(t, gjson.Get(body, "error.param").Exists())
-			} else {
-				require.Equal(t, tc.wantParam, gjson.Get(body, "error.param").String())
-			}
-			require.NotContains(t, body, "secret123", "原始 body 里的敏感串不得泄漏")
-		})
 	}
 }

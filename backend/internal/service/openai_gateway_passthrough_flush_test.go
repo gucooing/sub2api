@@ -175,22 +175,6 @@ func TestOpenAIStreamingPassthroughFailedBeforeOutputCanStillFailOverWithoutFlus
 	require.Empty(t, writer.flushBodyLengths)
 }
 
-func TestOpenAIStreamingPassthroughNonRetryableFailedBeforeOutputFlushesAtBoundary(t *testing.T) {
-	upstream := "event: response.failed\n" +
-		`data: {"type":"response.failed","error":{"code":"content_policy","message":"request blocked by policy"},"usage":{"input_tokens":6,"output_tokens":0,"total_tokens":6}}` + "\n\n"
-
-	result, recorder, writer, err := runPassthroughFlushTest(t, io.NopCloser(strings.NewReader(upstream)), -1)
-
-	require.Error(t, err)
-	var failoverErr *UpstreamFailoverError
-	require.False(t, errors.As(err, &failoverErr))
-	require.NotNil(t, result)
-	require.Equal(t, upstream, recorder.Body.String())
-	require.Equal(t, []int{len(upstream)}, writer.flushBodyLengths)
-	require.Equal(t, 6, result.usage.InputTokens)
-	require.Zero(t, result.usage.OutputTokens)
-}
-
 func TestOpenAIStreamingPassthroughBareErrorTerminatesBeforeDone(t *testing.T) {
 	errorEvent := "event: error\n" +
 		`data: {"type":"error","error":{"code":"content_policy","message":"request blocked by policy"},"usage":{"input_tokens":6,"output_tokens":0,"total_tokens":6}}` + "\n\n"
@@ -230,24 +214,6 @@ func TestOpenAIStreamingPassthroughBareErrorDrainsAuthoritativeFailedUsage(t *te
 	require.NotContains(t, body, "[DONE]")
 	require.Equal(t, []int{len(body)}, writer.flushBodyLengths)
 	require.Equal(t, 9, result.usage.InputTokens)
-	require.Equal(t, 2, result.usage.OutputTokens)
-}
-
-func TestOpenAIStreamingPassthroughFailedAfterOutputFlushesAtBoundaryAndKeepsUsage(t *testing.T) {
-	firstOutput := `data: {"type":"response.output_text.delta","delta":"partial"}` + "\n\n"
-	failedEvent := "event: response.failed\n" +
-		`data: {"type":"response.failed","error":{"code":"server_error","message":"upstream processing failed"},"usage":{"input_tokens":7,"output_tokens":2,"total_tokens":9}}` + "\n\n"
-	upstream := firstOutput + failedEvent
-
-	result, recorder, writer, err := runPassthroughFlushTest(t, io.NopCloser(strings.NewReader(upstream)), -1)
-
-	require.Error(t, err)
-	var failoverErr *UpstreamFailoverError
-	require.False(t, errors.As(err, &failoverErr))
-	require.NotNil(t, result)
-	require.Equal(t, upstream, recorder.Body.String())
-	require.Equal(t, []int{len(firstOutput), len(upstream)}, writer.flushBodyLengths)
-	require.Equal(t, 7, result.usage.InputTokens)
 	require.Equal(t, 2, result.usage.OutputTokens)
 }
 

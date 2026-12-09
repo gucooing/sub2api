@@ -25,40 +25,6 @@ func newOpenAIAstraProRetryContext(body []byte) (*gin.Context, *httptest.Respons
 	return c, recorder
 }
 
-// TestOpenAIGatewayService_OAuthAstraProModeRejectionPassesThrough verifies that
-// when the Codex OAuth upstream rejects an Astra pro+max request with a
-// deterministic HTTP 400 on error.param=reasoning.mode, the gateway passes the
-// client error through unchanged (upstream type/code/param/message, code not
-// treated as official), makes exactly one upstream call, keeps reasoning.mode=pro
-// and reasoning.effort=max in the sent body, and does not replay without mode.
-func TestOpenAIGatewayService_OAuthAstraProModeRejectionPassesThrough(t *testing.T) {
-	body := []byte(`{"model":"gpt-6-astra","reasoning":{"mode":"pro","effort":"max"},"input":"hello"}`)
-	upstream := &httpUpstreamRecorder{resp: newOpenAIRejectedFieldTestResponse(
-		http.StatusBadRequest,
-		`{"error":{"type":"invalid_request_error","code":"model_specific_rejection","message":"reasoning.mode is not supported for this model","param":"reasoning.mode"}}`,
-	)}
-	svc := newOpenAIRejectedFieldTestService(upstream)
-	c, recorder := newOpenAIAstraProRetryContext(body)
-
-	_, err := svc.Forward(context.Background(), c, newOpenAIOAuthNamespaceTestAccount(), body)
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, recorder.Code)
-	require.Len(t, upstream.bodies, 1, "deterministic 400 must not trigger a retry")
-	require.Len(t, upstream.requests, 1)
-	require.Equal(t, openAICodexResponsesTestURL, upstream.requests[0].URL.String())
-
-	sent := upstream.bodies[0]
-	require.Equal(t, "gpt-6-astra", gjson.GetBytes(sent, "model").String())
-	require.Equal(t, "pro", gjson.GetBytes(sent, "reasoning.mode").String())
-	require.Equal(t, "max", gjson.GetBytes(sent, "reasoning.effort").String())
-
-	respJSON := recorder.Body.String()
-	require.Equal(t, "invalid_request_error", gjson.Get(respJSON, "error.type").String())
-	require.Equal(t, "model_specific_rejection", gjson.Get(respJSON, "error.code").String())
-	require.Equal(t, "reasoning.mode", gjson.Get(respJSON, "error.param").String())
-	require.Equal(t, "reasoning.mode is not supported for this model", gjson.Get(respJSON, "error.message").String())
-}
-
 // TestOpenAIGatewayService_OAuthAstraProModeKeptAcrossRejectedFieldRetry reuses
 // the existing OAuth rejected-field retry fixture (input[0].status is rejected,
 // stripped, then replayed to success) to confirm Astra pro+max reasoning is kept

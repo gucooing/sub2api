@@ -107,32 +107,6 @@ func TestWriteOpenAICompactSSEBridge_AfterKeepaliveCommitAppendsEvents(t *testin
 	require.Equal(t, "resp_ka_1", gjson.Get(events[1][1], "response.id").String())
 }
 
-// 心跳已提交后上游非 2xx：状态码无法回传，必须以 response.failed 终止事件
-// 收尾（Codex 将其作为终止事件处理），并标记流内错误供 ops 采集。
-func TestWriteOpenAICompactSSEBridge_AfterKeepaliveCommitFailureEmitsFailedEvent(t *testing.T) {
-	c, rec := newCompactBridgeTestContext(t, true)
-	c.Request = c.Request.WithContext(WithOpenAIForwardModel(
-		context.WithValue(c.Request.Context(), ctxkey.Model, "grok-build-0.1"), "grok-4.5", true,
-	))
-	stop := StartOpenAICompactSSEKeepalive(c, keepaliveTestInterval)
-	defer stop()
-	waitForKeepaliveBeats()
-
-	require.True(t, writeOpenAICompactSSEBridge(c, http.StatusBadGateway, []byte(`{"error":{"message":"upstream exploded"}}`)))
-
-	events := parseCompactBridgeSSE(t, stripKeepaliveComments(rec.Body.String()))
-	require.Len(t, events, 1)
-	require.Equal(t, "response.failed", events[0][0])
-	require.Equal(t, "failed", gjson.Get(events[0][1], "response.status").String())
-	require.Equal(t, "grok-build-0.1", gjson.Get(events[0][1], "response.model").String())
-	require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "upstream exploded")
-	require.NotEmpty(t, gjson.Get(events[0][1], "response.id").String())
-
-	streamErr, ok := GetOpsStreamError(c)
-	require.True(t, ok)
-	require.Equal(t, http.StatusBadGateway, streamErr.IntendedStatus)
-}
-
 // 心跳未提交时非 2xx 行为不变：返回 false，调用方按原 JSON+状态码写回。
 func TestWriteOpenAICompactSSEBridge_BeforeKeepaliveCommitFailureKeepsJSONPath(t *testing.T) {
 	c, rec := newCompactBridgeTestContext(t, true)

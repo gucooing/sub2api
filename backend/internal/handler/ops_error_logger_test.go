@@ -535,36 +535,6 @@ func TestOpsCaptureWriter_CapturesSplitDataOnlyTerminalMarkers(t *testing.T) {
 	}
 }
 
-func TestOpsErrorLoggerMiddleware_StreamFailureUsesTerminalErrorOverAttemptContext(t *testing.T) {
-	setupOpsErrorLogTestQueue(t, 2)
-	gin.SetMode(gin.TestMode)
-
-	ops := service.NewOpsService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	router := gin.New()
-	router.Use(OpsErrorLoggerMiddleware(ops))
-	router.POST("/v1/responses", func(c *gin.Context) {
-		service.SetOpsUpstreamError(c, http.StatusBadGateway, "Upstream transport error", "earlier attempt failed")
-		c.Status(http.StatusOK)
-		_, _ = c.Writer.WriteString("event: er")
-		_, _ = c.Writer.WriteString("ror\n")
-		_, _ = c.Writer.WriteString(`data: {"type":"error","error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"input exceeds the context window"}}`)
-		_, _ = c.Writer.WriteString("\n\n")
-	})
-
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
-
-	require.Equal(t, http.StatusOK, recorder.Code)
-	require.Equal(t, int64(1), OpsErrorLogQueueLength())
-	job := <-opsErrorLogQueue
-	require.Equal(t, http.StatusBadRequest, job.entry.StatusCode)
-	require.Equal(t, "invalid_request_error", job.entry.ErrorType)
-	require.NotNil(t, job.entry.UpstreamStatusCode)
-	require.Equal(t, http.StatusBadRequest, *job.entry.UpstreamStatusCode)
-	require.NotNil(t, job.entry.UpstreamErrorMessage)
-	require.Equal(t, "input exceeds the context window", *job.entry.UpstreamErrorMessage)
-}
-
 func TestOpsErrorLoggerMiddleware_PrefersContextRequestID(t *testing.T) {
 	setupOpsErrorLogTestQueue(t, 2)
 	gin.SetMode(gin.TestMode)

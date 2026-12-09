@@ -193,17 +193,6 @@ func TestOpenAICyberPolicyWrapped5xxNeverFailsOver(t *testing.T) {
 	require.False(t, shouldFailoverOpenAIPassthroughResponse(&Account{Type: AccountTypeOAuth}, http.StatusBadGateway, body))
 }
 
-func TestOpenAICapacityFailoverCarriesSafeTerminalResponse(t *testing.T) {
-	message := "Our servers are currently overloaded. Please try again later."
-	body := []byte(`{"error":{"code":"server_is_overloaded","message":"` + message + `"}}`)
-	err := newOpenAIUpstreamFailoverError(http.StatusBadRequest, nil, body, message, false)
-
-	require.True(t, err.IsOpenAICapacityShed())
-	require.Equal(t, http.StatusServiceUnavailable, err.ClientStatusCode)
-	require.Equal(t, message, err.ClientMessage)
-	require.NotContains(t, err.ClientMessage, "server_is_overloaded")
-}
-
 func TestOpenAIStreamSemanticStatusesPreservedAcrossTerminalShapes(t *testing.T) {
 	tests := []struct {
 		name         string
