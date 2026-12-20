@@ -153,10 +153,11 @@ class ReleaseMatrixTest(unittest.TestCase):
         for version in ('0.2.7', '0.2.7.2', '0.2.7-rc.1', '0.2.7.2-rc.1'):
             with self.subTest(version=version):
                 tag = 'v' + version
+                release.VERSION_FILE.write_text(version + '\n')
                 with patch.dict(os.environ, {'GITHUB_OUTPUT': 'outputs'}), patch.object(
                     subprocess, 'check_output', return_value='a' * 40 + '\n'
                 ):
-                    release.plan(argparse.Namespace(ref=tag, dry_run=False, simple=False))
+                    release.plan(argparse.Namespace(ref=tag, dry_run=False, simple=False, allow_version_mismatch=False))
                 output = dict(line.split('=', 1) for line in Path('outputs').read_text().splitlines())
                 self.assertEqual(output['tag'], tag)
                 self.assertEqual(output['version'], version)
